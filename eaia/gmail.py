@@ -16,9 +16,13 @@ import email.utils
 from langchain_auth import Client
 
 from langchain_core.tools import tool
-from langchain_core.pydantic_v1 import BaseModel, Field
+from pydantic import BaseModel, Field
 
 from eaia.schemas import EmailData
+
+from google.oauth2.credentials import Credentials
+from google.auth.transport.requests import Request
+from google_auth_oauthlib.flow import InstalledAppFlow
 
 logger = logging.getLogger(__name__)
 _SCOPES = [
@@ -26,61 +30,86 @@ _SCOPES = [
     "https://www.googleapis.com/auth/calendar",
 ]
 
-
 async def get_credentials(
     user_email: str,
-    langsmith_api_key: str | None = None
+    langsmith_api_key: str | None = None,
+    gmail_token: str | None = None,
+    gmail_secret: str | None = None,
 ) -> Credentials:
-    """Get Google API credentials using langchain auth-client.
-    
-    Args:
-        user_email: User's Gmail email address (used as user_id for auth)
-        langsmith_api_key: LangSmith API key for auth client
-        
-    Returns:
-        Google OAuth2 credentials
-    """
-    api_key = langsmith_api_key or os.getenv("LANGSMITH_API_KEY")
-    if not api_key:
-        raise ValueError("LANGSMITH_API_KEY environment variable must be set")
-    
-    client = Client(api_key=api_key)
-    
-    try:
-        # Authenticate with Google using the user's email as user_id
-        auth_result = await client.authenticate(
-            provider="google",
-            scopes=_SCOPES,
-            user_id=user_email
-        )
-        
-        if auth_result.needs_auth:
-            print(f"Please visit: {auth_result.auth_url}")
-            print("Complete the OAuth flow and then retry.")
-            
-            # Wait for completion outside of LangGraph context
-            completed_result = await client.wait_for_completion(
-                auth_id=auth_result.auth_id,
-                timeout=300
-            )
-            token = completed_result.token
+    token_path = gmail_token or os.getenv("GMAIL_TOKEN", "token.json")
+    secret_path = gmail_secret or os.getenv("GMAIL_SECRET", "credentials.json")
+
+    creds = None
+
+    if os.path.exists(token_path):
+        creds = Credentials.from_authorized_user_file(token_path, _SCOPES)
+
+    if not creds or not creds.valid:
+        if creds and creds.expired and creds.refresh_token:
+            creds.refresh(Request())
         else:
-            token = auth_result.token
-        
-        if not token:
-            raise ValueError("Failed to obtain access token")
-        
-        # Create credentials object from the token
-        # langchain auth-client returns the access token as a string
-        creds = Credentials(
-            token=token,
-            scopes=_SCOPES
-        )
-        
-        return creds
-        
-    finally:
-        await client.close()
+            flow = InstalledAppFlow.from_client_secrets_file(secret_path, _SCOPES)
+            creds = flow.run_local_server(port=0)
+
+        with open(token_path, "w") as f:
+            f.write(creds.to_json())
+
+    return creds
+
+# async def get_credentials(
+#     user_email: str,
+#     langsmith_api_key: str | None = None
+# ) -> Credentials:
+#     """Get Google API credentials using langchain auth-client.
+#
+#     Args:
+#         user_email: User's Gmail email address (used as user_id for auth)
+#         langsmith_api_key: LangSmith API key for auth client
+#
+#     Returns:
+#         Google OAuth2 credentials
+#     """
+#     api_key = langsmith_api_key or os.getenv("LANGSMITH_API_KEY")
+#     if not api_key:
+#         raise ValueError("LANGSMITH_API_KEY environment variable must be set")
+#
+#     client = Client(api_key=api_key)
+#
+#     try:
+#         # Authenticate with Google using the user's email as user_id
+#         auth_result = await client.authenticate(
+#             provider="google",
+#             scopes=_SCOPES,
+#             user_id=user_email
+#         )
+#
+#         if auth_result.needs_auth:
+#             print(f"Please visit: {auth_result.auth_url}")
+#             print("Complete the OAuth flow and then retry.")
+#
+#             # Wait for completion outside of LangGraph context
+#             completed_result = await client.wait_for_completion(
+#                 auth_id=auth_result.auth_id,
+#                 timeout=300
+#             )
+#             token = completed_result.token
+#         else:
+#             token = auth_result.token
+#
+#         if not token:
+#             raise ValueError("Failed to obtain access token")
+#
+#         # Create credentials object from the token
+#         # langchain auth-client returns the access token as a string
+#         creds = Credentials(
+#             token=token,
+#             scopes=_SCOPES
+#         )
+#
+#         return creds
+#
+#     finally:
+#         await client.close()
 
 
 def extract_message_part(msg):
@@ -129,19 +158,62 @@ def get_recipients(
     email_address,
     addn_receipients=None,
 ):
-    recipients = set(addn_receipients or [])
-    sender = None
+    if addn_receipients:
+        result = [r for r in addn_receipients if email_address not in r]
+        logger.info(f"[get_recipients] Using addn_receipients: {result}")
+        return result
+
+    raw_addresses = []
     for header in headers:
-        if header["name"].lower() in ["to", "cc"]:
-            recipients.update(header["value"].replace(" ", "").split(","))
-        if header["name"].lower() == "from":
-            sender = header["value"]
-    if sender:
-        recipients.add(sender)  # Ensure the original sender is included in the response
+        if header["name"].lower() in ["to", "cc", "from"]:
+            raw_addresses.append(header["value"])
+
+    parsed = email.utils.getaddresses(raw_addresses)
+
+    recipients = set()
+    for name, addr in parsed:
+        if not addr:
+            continue
+        # Пропускаем если имя совпадает с email — используем только addr
+        if name and name != addr:
+            # Кодируем имя по RFC 2047 если есть не-ASCII символы
+            try:
+                name.encode("ascii")
+                recipients.add(f"{name} <{addr}>")
+            except UnicodeEncodeError:
+                encoded_name = email.header.Header(name, "utf-8").encode()
+                recipients.add(f"{encoded_name} <{addr}>")
+        else:
+            recipients.add(addr)
+
+    logger.info(f"[get_recipients] Before filter: {recipients}")
+    logger.info(f"[get_recipients] email_address: {email_address}")
+
     for r in list(recipients):
         if email_address in r:
             recipients.remove(r)
-    return list(recipients)
+
+    result = list(recipients)
+    logger.info(f"[get_recipients] Final recipients: {result}")
+    return result
+# def get_recipients(
+#     headers,
+#     email_address,
+#     addn_receipients=None,
+# ):
+#     recipients = set(addn_receipients or [])
+#     sender = None
+#     for header in headers:
+#         if header["name"].lower() in ["to", "cc"]:
+#             recipients.update(header["value"].replace(" ", "").split(","))
+#         if header["name"].lower() == "from":
+#             sender = header["value"]
+#     if sender:
+#         recipients.add(sender)  # Ensure the original sender is included in the response
+#     for r in list(recipients):
+#         if email_address in r:
+#             recipients.remove(r)
+#     return list(recipients)
 
 
 def send_message(service, user_id, message):

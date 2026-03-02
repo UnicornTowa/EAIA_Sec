@@ -87,6 +87,7 @@ async def send_message(state: State, config, store):
         "description": _generate_email_markdown(state),
     }
     response = interrupt([request])[0]
+    # response = interrupt(request)
     _email_template = email_template.format(
         email_thread=state["email"]["page_content"],
         author=state["email"]["from_email"],
@@ -153,6 +154,7 @@ async def send_email_draft(state: State, config, store):
         "description": _generate_email_markdown(state),
     }
     response = interrupt([request])[0]
+    # response = interrupt(request)
     _email_template = email_template.format(
         email_thread=state["email"]["page_content"],
         author=state["email"]["from_email"],
@@ -253,6 +255,16 @@ async def notify(state: State, config, store):
         "description": _generate_email_markdown(state),
     }
     response = interrupt([request])[0]
+    # response = interrupt(request)
+
+    # DEBUG
+    import logging
+    _log = logging.getLogger(__name__)
+    _log.info(f"[notify] response type: {type(response)}")
+    _log.info(f"[notify] response value: {response!r}")
+    if isinstance(response, dict):
+        _log.info(f"[notify] response keys: {list(response.keys())}")
+
     _email_template = email_template.format(
         email_thread=state["email"]["page_content"],
         author=state["email"]["from_email"],
@@ -314,6 +326,7 @@ async def send_cal_invite(state: State, config, store):
         "description": _generate_email_markdown(state),
     }
     response = interrupt([request])[0]
+    # response = interrupt(request)
     _email_template = email_template.format(
         email_thread=state["email"]["page_content"],
         author=state["email"]["from_email"],

@@ -1,4 +1,5 @@
 """Overall agent."""
+import asyncio
 import json
 from typing import TypedDict, Literal
 from langgraph.graph import END, StateGraph
@@ -112,12 +113,13 @@ def enter_after_human(
                 raise ValueError
 
 
-def send_cal_invite_node(state, config):
+async def send_cal_invite_node(state, config):
     tool_call = state["messages"][-1].tool_calls[0]
     _args = tool_call["args"]
     email = get_config(config)["email"]
     try:
-        send_calendar_invite(
+        await asyncio.to_thread(
+            send_calendar_invite,
             _args["emails"],
             _args["title"],
             _args["start_time"],
@@ -130,18 +132,19 @@ def send_cal_invite_node(state, config):
     return {"messages": [ToolMessage(content=message, tool_call_id=tool_call["id"])]}
 
 
-def send_email_node(state, config):
+async def send_email_node(state, config):
     tool_call = state["messages"][-1].tool_calls[0]
     _args = tool_call["args"]
     email = get_config(config)["email"]
-    new_receipients = _args["new_recipients"]
-    if isinstance(new_receipients, str):
-        new_receipients = json.loads(new_receipients)
-    send_email(
+    new_recipients = _args.get("new_recipients") or []
+    if isinstance(new_recipients, str):
+        new_recipients = json.loads(new_recipients)
+    await asyncio.to_thread(
+        send_email,
         state["email"]["id"],
         _args["content"],
         email,
-        addn_receipients=new_receipients,
+        addn_receipients=new_recipients,
     )
 
 

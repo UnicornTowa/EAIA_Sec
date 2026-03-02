@@ -1,5 +1,5 @@
 {
-  "python_version": "3.11",
+  "python_version": "3.12",
   "dependencies": [
     "."
   ],
@@ -11,8 +11,8 @@
   },
   "store": {
     "index": {
-      "embed": "openai:text-embedding-3-small",
-      "dims": 1536
+    "embed": "ollama:nomic-embed-text",
+    "dims": 768
     }
   }
 }

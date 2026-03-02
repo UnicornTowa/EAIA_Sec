@@ -8,6 +8,9 @@ import httpx
 import uuid
 import hashlib
 
+from dotenv import load_dotenv
+
+load_dotenv()
 
 async def main(
     url: Optional[str] = None,

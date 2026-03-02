@@ -1,6 +1,7 @@
 """Agent responsible for rewriting the email in a better tone."""
 
-from langchain_openai import ChatOpenAI
+# from langchain_openai import ChatOpenAI
+from langchain_ollama import ChatOllama
 
 from eaia.schemas import State, ReWriteEmail
 
@@ -12,6 +13,9 @@ rewrite_prompt = """You job is to rewrite an email draft to sound more like {nam
 {name}'s assistant just drafted an email. It is factually correct, but it may not sound like {name}. \
 Your job is to rewrite the email keeping the information the same (do not add anything that is made up!) \
 but adjusting the tone. 
+
+When rewriting, do not soften or remove warnings related to urgency, legal language, financial commitments, or manipulation framing.
+Preserve risk-related context.
 
 {instructions}
 
@@ -31,8 +35,8 @@ Subject: {subject}
 
 
 async def rewrite(state: State, config, store):
-    model = config["configurable"].get("model", "gpt-4o")
-    llm = ChatOpenAI(model=model, temperature=0)
+    model = config["configurable"].get("model", "qwen2.5:7b")
+    llm = ChatOllama(model=model, temperature=0, base_url="http://localhost:11434")
     prev_message = state["messages"][-1]
     draft = prev_message.tool_calls[0]["args"]["content"]
     namespace = (config["configurable"].get("assistant_id", "default"),)
@@ -56,9 +60,7 @@ async def rewrite(state: State, config, store):
         instructions=_prompt,
         name=prompt_config["name"],
     )
-    model = llm.with_structured_output(ReWriteEmail).bind(
-        tool_choice={"type": "function", "function": {"name": "ReWriteEmail"}}
-    )
+    model = llm.with_structured_output(ReWriteEmail)
     response = await model.ainvoke(input_message)
     tool_calls = [
         {

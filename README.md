@@ -1,3 +1,10 @@
+### EAIA Sec
+
+EAIA rewritten for newest libs version and to locally work with ollama. With security updates of prompts and security tests.
+
+Below is the original repo readme:
+
+
 # Executive AI Assistant
 
 Executive AI Assistant (EAIA) is an AI agent that attempts to do the job of an Executive Assistant (EA).
